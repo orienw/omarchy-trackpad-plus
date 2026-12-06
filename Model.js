@@ -84,6 +84,12 @@ function scrollSpeedLabel(factor) {
   return "Ludicrous"
 }
 
+// "A", "A and B", or "A, B, and C".
+function listNames(names) {
+  if (names.length < 3) return names.join(" and ")
+  return names.slice(0, -1).join(", ") + ", and " + names[names.length - 1]
+}
+
 // Clamp pointer sensitivity to Hyprland's [-1.0, 1.0] and round to 1 decimal.
 // 0.0 is libinput's unaccelerated baseline, not a midpoint of "off" and "on".
 function clampSensitivity(value) {
@@ -203,6 +209,7 @@ if (typeof module !== "undefined") {
     pointerSpeedLabel: pointerSpeedLabel,
     parseSensitivityFile: parseSensitivityFile,
     scrollSpeedLabel: scrollSpeedLabel,
+    listNames: listNames,
     utf8Bytes: utf8Bytes,
     luaQuote: luaQuote,
     isSafeLuaChunk: isSafeLuaChunk

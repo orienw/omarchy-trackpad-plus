@@ -686,7 +686,14 @@ console.log('Pointer state reconciliation race and progressive-scroll imported-d
   const scrollSummary = qml.match(/objectName: "scrollFeelSummary"[\s\S]*?font\.pixelSize: Style\.font\.caption/)[0];
   assert.match(scrollSummary, /textFormat: Text\.PlainText/, 'scroll subtitle must keep imported markup literal');
   assert.match(scrollSummary, /elide: Text\.ElideRight/);
-  assert.match(scrollSummary, /"Chromium apps wait for " \+ root\.scrollChromiumBlockers\.join\(", "\) \+ " to use macOS scrolling"/);
+  const notice = qml.match(/objectName: "chromiumScrollNotice"[\s\S]*?font\.pixelSize: Style\.font\.caption/)[0];
+  assert.match(notice, /textFormat: Text\.PlainText/, 'trackpad names must stay literal');
+  assert.match(notice, /wrapMode: Text\.WordWrap/, 'a raw device name must wrap, not elide');
+  assert.match(notice, /root\.scrollFeel\.profile === "imported" && root\.scrollChromiumBlockers\.length > 0/);
+  assert.match(notice, /"Browsers and some apps may scroll too fast\. Switch " \+ Model\.listNames\(root\.scrollChromiumBlockers\)/);
+  assert.equal(ctx.Model.listNames(['Dell']), 'Dell');
+  assert.equal(ctx.Model.listNames(['Dell', 'Apple']), 'Dell and Apple');
+  assert.equal(ctx.Model.listNames(['A', 'B', 'C']), 'A, B, and C');
 }
 console.log('macOS scroll selection state passed.');
 

@@ -1503,11 +1503,9 @@ Panel {
                 width: parent.parent.width - Style.space(20)
                 elide: Text.ElideRight
                 text: root.scrollFeel.profile === "imported"
-                  ? (root.scrollMissingInterfaces.length ? Curve.label(root.scrollFeel) + " · Incomplete import, re-apply"
-                    : root.scrollDrift ? Curve.label(root.scrollFeel) + " · Display scale changed, re-apply"
-                    : root.scrollChromiumBlockers.length
-                      ? "Chromium apps wait for " + root.scrollChromiumBlockers.join(", ") + " to use macOS scrolling"
-                      : Curve.label(root.scrollFeel) + " · Scroll Speed 1.00 tracks your finger")
+                  ? Curve.label(root.scrollFeel)
+                    + (root.scrollMissingInterfaces.length ? " · Incomplete import, re-apply"
+                      : root.scrollDrift ? " · Display scale changed, re-apply" : " · Scroll Speed 1.00 tracks your finger")
                   : ({ mac: "Mac-inspired", custom: "Custom" })[root.scrollFeel.profile] + " · Slow vs flick response"
                 color: Qt.darker(root.bar.foreground, 1.4)
                 font.family: root.bar.fontFamily
@@ -1521,6 +1519,22 @@ Panel {
               onContainsMouseChanged: if (containsMouse) { root.cursorActive = true; root.focusSection = "scroll-accel" }
               onClicked: root.openScrollEditor()
             }
+          }
+
+          Text {
+            objectName: "chromiumScrollNotice"
+            // Trackpad names come from the devices; never interpret them as markup.
+            textFormat: Text.PlainText
+            visible: root.activeTab === "scrolling" && root.touchpadEnabled && root.scrollProgressive
+              && root.scrollFeel.profile === "imported" && root.scrollChromiumBlockers.length > 0
+            width: parent.width - Style.space(20)
+            x: Style.space(10)
+            text: "Browsers and some apps may scroll too fast. Switch " + Model.listNames(root.scrollChromiumBlockers)
+              + " to macOS scrolling, or turn " + (root.scrollChromiumBlockers.length > 1 ? "them" : "it") + " off."
+            wrapMode: Text.WordWrap
+            color: Qt.darker(root.bar.foreground, 1.4)
+            font.family: root.bar.fontFamily
+            font.pixelSize: Style.font.caption
           }
 
           ToggleRow {
