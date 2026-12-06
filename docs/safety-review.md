@@ -122,8 +122,9 @@ The current plugin runtime contains no telemetry, HTTP requests, credential
 access, root commands, or package installation. It reads compositor device/options
 data and its state, writes its own state and generated per-device Lua, and invokes
 `hyprctl`. Failed first edits can require a config-only reload to remove their
-runtime override. Generated Lua contains validated literals, without file reads
-or execution of user-supplied code. The inherited helpers were also reviewed;
+runtime override. Generated Lua contains validated literals, without execution of
+user-supplied code; its only file read is the Chromium check in the macOS scroll
+addendum. The inherited helpers were also reviewed;
 the current panel does not invoke them.
 
 Common private-key and access-token patterns were absent from current tracked
@@ -146,7 +147,8 @@ already controlled by another process with the same user privileges.
   global defaults and recognized legacy sensitivity rules. Arbitrary existing
   per-device settings are not imported. All Apple interfaces share one group.
 - Hyprland window rules and application behavior can override scrolling. The
-  plugin does not rewrite those rules. New interfaces in an already configured
+  plugin does not rewrite those rules; its own Chromium rule is described in the
+  macOS scroll addendum. New interfaces in an already configured
   group receive persisted rules on reload or the next explicit group edit.
 - Saving two files and applying compositor state is not a single transaction.
   Recovery needs writable storage and a working compositor. A crash can discard
@@ -203,10 +205,34 @@ reads that CSV and writes the profile only after a pass and only with `--write`.
 Limits: Apple does not publish a physical scale for scroll deltas, so slow scrolling
 is anchored to the finger at speed 0. The multitouch tick is assumed to be twice the
 pointer report rate unless a scroll check measured it. macOS's whole-point rounding
-at slow speed is deliberately not reproduced. Momentum and Chromium/Electron scaling
-remain per application. Tested with Hyprland 0.56.2 and libinput 1.32.0 on Omarchy
+at slow speed is deliberately not reproduced. Momentum remains per application.
+Tested with Hyprland 0.56.2 and libinput 1.32.0 on Omarchy
 (Dell XPS 13, Goodix touchpad, 31 units/mm), against two scroll recordings from a
 MacBook Pro 14" (M1 Pro, macOS 27.2.1): one passes the ±10 % gate at 7.3 %, and the
 other misses it at 14.2 % in a single band.
+
+Chromium multiplies Wayland touchpad scrolling by 12, and a Hyprland window rule
+replaces the scroll factor of every trackpad for the windows it matches. So only
+while every enabled trackpad the plugin has discovered uses macOS scrolling, the
+generated Lua also defines one function that keeps a `window.open` hook and one named
+window rule. The function is fixed text; the only value passed to it is the lowest
+Scroll Speed / 12, raised to Hyprland's minimum of 0.01. The hook reads `/proc/<pid>/maps` of the
+opening window's own process, looks for a line ending in `/resources.pak`, and tags
+native Wayland matches `trackpad-plus-chromium`; nothing is stored or sent, and the
+read took under 1 ms per window. The rule sets `scroll_touchpad` for that tag and is
+registered again only when it turns on or its value changes. A live update that ends
+the condition disables the rule, removes the hook and the tags, and a reload starts
+without them.
+
+Limits: below an effective Scroll Speed of 0.12 Chromium windows stay at 0.01, and
+below 0.01 the rule is not used. A trackpad the plugin has not discovered yet gets
+the rule until the panel next opens. A
+rule of the user's that matches a window by class can lose to this one for newly
+opened windows, because the tag arrives after Hyprland's first rule pass; a later
+rule matching the tag wins after a reload. Chromium windows under XWayland and
+processes whose maps are unreadable are not matched. Chromium's
+`WaylandUnscaledTouchpadScrolling` feature (off by default as of 2026-12-06) changes
+the factor of 12 and is not detected. Tested with Hyprland 0.57.2, Brave Origin 158
+and two Electron apps.
 
 Original Git history and both MIT copyright notices remain intact.

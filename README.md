@@ -463,11 +463,18 @@ underlying curve instead. A 30-second
 
 Content tracks the finger in apps that scroll by pixels, such as GTK apps.
 Chromium-based browsers and Electron apps multiply Wayland touchpad scrolling
-by 12. To scroll them 1:1, add Hyprland window rules such as
-`o.window({ tag = "chromium-based-browser" }, { scroll_touchpad = 1 / 12 })`;
-browsers Omarchy does not tag (such as Brave Origin) and Electron apps need a
-rule for their window class. Momentum after you lift your fingers is up to each
-app; Chromium starts its own fling on Wayland.
+by 12, so Trackpad Plus recognizes their windows as they open and scrolls them
+at one twelfth of **Scroll Speed** with a Hyprland window rule. A window rule
+replaces the scroll factor of every trackpad at once, so this applies only
+while every enabled trackpad that Trackpad Plus has discovered uses macOS
+scrolling, and the lowest Scroll Speed among them sets it. The Scrolling tab
+names a trackpad it is waiting for; turn off a remembered one you no longer
+use. Hyprland's lowest rule value keeps those windows from slowing further
+below an effective Scroll Speed of 0.12, and below 0.01 they are left alone. A
+later rule of your own that matches the `trackpad-plus-chromium` tag overrides
+it after a Hyprland reload. Chromium apps running under XWayland are left as
+they are. Momentum after you lift your fingers is up to each app; Chromium
+starts its own fling on Wayland.
 Like the pointer profile, the curve is converted for the display, so a scale
 change asks for **Re-apply**. See
 [How macOS scrolls](tools/macos/README.md#how-macos-scrolls).
@@ -809,8 +816,9 @@ settings; external configuration changes are not automatically imported.
 
 Application-specific Hyprland `scroll_touchpad` window rules can override the
 per-device scroll factor. If scrolling changes in some apps but not others,
-check those rules in your configuration. The plugin does not rewrite window
-rules or application settings.
+check those rules in your configuration. Apart from the Chromium rule that
+[macOS scrolling](#macos-scrolling) adds, the plugin does not add or rewrite
+window rules or application settings.
 
 ## Development and testing
 

@@ -898,6 +898,122 @@ class TrackpadTests(unittest.TestCase):
         self.assertEqual(group['previous_scroll_feel'], {'profile': 'mac', 'curve': m.DEFAULT_SCROLL_CURVE})
         self.assertEqual(m.migrate(state), state)
 
+    def test_macos_scroll_gives_chromium_windows_a_twelfth_of_scroll_speed(self):
+        state = self.scroll_state()
+        devices = state['devices']
+        off = 'if trackpad_plus_chromium then trackpad_plus_chromium() end'
+        # A window rule would also replace the Dell's own factor, which did not ask for it.
+        self.assertNotIn('chromium', m.lua_for(devices))
+        rows = {row['id']: row for row in m.snapshot(state, {})['devices']}
+        self.assertEqual(rows['apple']['chromium_scroll_blockers'], ['Dell'])
+        self.assertNotIn('chromium_scroll_blockers', rows['dell'])
+        self.assertIn(off, m.lua_for({'apple': devices['apple']}, devices))
+
+        def only_apple(**settings):
+            return {'apple': dict(devices['apple'], settings=dict(devices['apple']['settings'], **settings)),
+                    'dell': dict(devices['dell'], settings=dict(devices['dell']['settings'], enabled=False))}
+        lua = m.lua_for(only_apple())
+        self.assertIn('\ntrackpad_plus_chromium(0.01666667)\n', lua)
+        self.assertEqual(lua.count('hl.on("window.open"'), 1)
+        # The rule belongs to the session, so another group's update states it too.
+        self.assertIn('\ntrackpad_plus_chromium(0.01666667)\n', m.lua_for({'dell': only_apple()['dell']}, only_apple()))
+        # Hyprland rejects a window rule below 0.01, where the trackpad's own factor is closer.
+        self.assertIn('\ntrackpad_plus_chromium(0.01)\n', m.lua_for(only_apple(scroll_factor=0.06)))
+        self.assertIn('\ntrackpad_plus_chromium(0.01)\n', m.lua_for(only_apple(scroll_factor=0.01)))
+        self.assertNotIn('chromium', m.lua_for(only_apple(scroll_factor=0.009)))
+        self.assertNotIn('chromium', m.lua_for(only_apple(enabled=False)))
+        both = {'apple': devices['apple'], 'dell': dict(devices['apple'], names=['other-touchpad'], settings=dict(
+            devices['apple']['settings'], imported_scroll=dict(devices['apple']['settings']['imported_scroll'], devices={
+                'other-touchpad': devices['apple']['settings']['imported_scroll']['devices']['apple-inc.-magic-trackpad']})))}
+        both['dell']['settings']['scroll_factor'] = 0.5  # one rule cannot hold two speeds
+        self.assertIn('\ntrackpad_plus_chromium(0.01666667)\n', m.lua_for(both))
+        with patch.object(m, 'hypr', side_effect=self.compositor) as run, patch.object(m, 'save'), NATIVE():
+            alone = m.change(state, 'dell', 'enabled', False)
+            self.assertIn('\ntrackpad_plus_chromium(0.01666667)\n', run.call_args.args[1])
+            self.assertEqual(m.snapshot(alone, {})['devices'][0]['chromium_scroll_blockers'], [])
+            for option, value in [('enabled', False), ('scroll_progressive', False),
+                                  ('scroll_feel', {'profile': 'mac', 'curve': m.DEFAULT_SCROLL_CURVE}),
+                                  ('pointer_feel', {'profile': 'adaptive', 'curve': m.DEFAULT_CURVE})]:
+                changed = m.change(alone, 'apple', option, value)
+                # The saved file starts from a reload and needs no rule; the session has one to turn off.
+                self.assertNotIn('chromium', m.lua_for(changed['devices']))
+                self.assertIn(off, run.call_args.args[1])
+
+    def test_chromium_lua_tags_native_wayland_chromium_windows_and_keeps_one_rule(self):
+        lua = r"""
+local maps = { ["/proc/1/maps"] = "7f00-7f01 r--p 00000000 fd:00 9 /opt/app/resources.pak\n7f02-7f03 r--p 0 0 0\n",
+               ["/proc/2/maps"] = "7f00-7f01 r--p 00000000 fd:00 9 /usr/share/qt6/resources/qtwebengine_resources.pak\n",
+               ["/proc/3/maps"] = "7f00-7f01 r--p 00000000 fd:00 9 /opt/app/resources.pak\n",
+               ["/proc/5/maps"] = "7f00-7f01 r--p 00000000 fd:00 9 /opt/app/resources.pak (deleted)\n",
+               ["/proc/6/maps"] = "7f00-7f01 r--p 00000000 fd:00 9 /opt/game/resources.pak.bak\n",
+               ["/proc/7/maps"] = false }
+io = { open = function(path)
+  local text = maps[path]
+  if text == nil then return nil end
+  -- A process that exits between open and read fails the read, not the open.
+  return { read = function() return text or nil, "No such process" end, close = function() end }
+end }
+local tagged, registered, hooks, rule, opened = {}, 0, 0, nil, nil
+hl = { device = function() end, dsp = { window = { tag = function(change) return change end } },
+       dispatch = function(change) tagged[change.window.pid] = change.tag end,
+       on = function(event, hook)
+         assert(event == "window.open")
+         hooks = hooks + 1
+         opened = hook
+         return { remove = function() hooks = hooks - 1 end }
+       end,
+       get_windows = function()
+         local windows = {}
+         for pid = 1, 7 do windows[pid] = { pid = pid, xwayland = pid == 3 } end
+         return windows
+       end,
+       window_rule = function(new)
+         registered = registered + 1
+         rule = { name = new.name, tag = new.match.tag, factor = new.scroll_touchpad, enabled = true,
+                  set_enabled = function(self, enabled) self.enabled = enabled end }
+         return rule
+       end }
+local function update(source) assert(load(source))() end
+update(OFF)
+assert(registered == 0 and hooks == 0 and next(tagged) == nil)
+update(ON) update(ON)
+assert(registered == 1 and hooks == 1)
+assert(rule.name == "trackpad-plus-chromium" and rule.tag == "trackpad-plus-chromium" and rule.factor == 0.01666667)
+for pid = 1, 7 do assert((tagged[pid] == "+trackpad-plus-chromium") == (pid == 1 or pid == 5), pid) end
+tagged = {}
+opened({ pid = 5, xwayland = false }) opened({ pid = 6, xwayland = false })
+assert(tagged[5] == "+trackpad-plus-chromium" and not tagged[6])
+update(SLOWER)
+assert(registered == 2 and hooks == 1 and rule.factor == 0.01)
+update(OFF) update(OFF)
+assert(rule.enabled == false and hooks == 0)
+for pid = 1, 7 do assert(tagged[pid] == "-trackpad-plus-chromium", pid) end
+update(ON)
+assert(registered == 3 and hooks == 1 and rule.enabled and tagged[1] == "+trackpad-plus-chromium")
+"""
+        group = self.scroll_state()['devices']['apple']
+        sources = []
+        for settings in ({}, {'scroll_factor': 0.06}, {'enabled': False}):
+            groups = {'apple': dict(group, settings=dict(group['settings'], **settings))}
+            sources.append(m.lua_for(groups, groups))
+        self.assertIn('if trackpad_plus_chromium then trackpad_plus_chromium() end', sources[2])
+        lua = 'local ON, SLOWER, OFF = ' + ', '.join('[==[' + source + ']==]' for source in sources) + '\n' + lua
+        subprocess.run(['lua', '-'], input=lua, text=True, capture_output=True, check=True)
+
+    def test_discovering_another_trackpad_ends_the_chromium_rule(self):
+        state = self.scroll_state()
+        del state['devices']['dell']
+        with NATIVE():
+            m.save(state)
+        self.assertIn('\ntrackpad_plus_chromium(0.01666667)\n', m.GENERATED.read_text())
+        with patch.object(m, 'defaults', return_value=self.groups['dell']['settings']), NATIVE():
+            _, run = self.run_main(state['devices']['apple']['names'] + ['ven_06cb:00-06cb:d01d-touchpad'], 'state')
+        # The new trackpad has no settings to apply, only the session's rule to end.
+        self.assertEqual([call.args[1] for call in run.call_args_list if call.args[0] == 'eval'],
+                         ['do -- Managed by davefano.trackpad-plus. Change settings in Trackpad Plus.\n'
+                          'if trackpad_plus_chromium then trackpad_plus_chromium() end\nend\n'])
+        self.assertNotIn('chromium', m.GENERATED.read_text())
+
     def test_scroll_speed_selects_apples_scroll_curve(self):
         self.scroll_profiles_dir()
         group = {'id': 'apple', 'label': 'Apple', 'names': ['apple-spi-trackpad'], 'settings': {}}

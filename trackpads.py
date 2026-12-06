@@ -31,6 +31,39 @@ DEFAULT_CURVE = {'precision': 0.3, 'start': 0.8, 'end': 2.8, 'fast': 1.6}
 # Slow two-finger motion stays near 1:1; faster flicks gain more distance, like macOS.
 DEFAULT_SCROLL_CURVE = {'precision': 1.0, 'start': 0.5, 'end': 2.2, 'fast': 2.0}
 IDENTITY_SCROLL = '1 0 1'
+# Chromium multiplies Wayland touchpad scrolling by 12 (its wheel delta of 120 over
+# the protocol's 10 per click). Every Chromium process maps resources.pak; XWayland
+# windows scroll another way. A reload starts without the rule and the hook.
+CHROMIUM_LUA = '''if not trackpad_plus_chromium then
+  local rule, hook, current
+  local function tag(window)
+    if window.xwayland then return end
+    local maps = io.open("/proc/" .. window.pid .. "/maps")
+    local text = maps and maps:read("a")
+    if maps then maps:close() end
+    if text and (text:find("/resources.pak\\n", 1, true) or text:find("/resources.pak (deleted)\\n", 1, true)) then
+      hl.dispatch(hl.dsp.window.tag({ tag = "+trackpad-plus-chromium", window = window }))
+    end
+  end
+  function trackpad_plus_chromium(factor)
+    if factor == current then return end
+    current = factor
+    if not factor then
+      rule:set_enabled(false)
+      hook:remove()
+      hook = nil
+      for _, window in ipairs(hl.get_windows()) do
+        hl.dispatch(hl.dsp.window.tag({ tag = "-trackpad-plus-chromium", window = window }))
+      end
+      return
+    end
+    rule = hl.window_rule({ name = "trackpad-plus-chromium", match = { tag = "trackpad-plus-chromium" }, scroll_touchpad = factor })
+    if not hook then
+      hook = hl.on("window.open", tag)
+      for _, window in ipairs(hl.get_windows()) do tag(window) end
+    end
+  end
+end'''
 MAX_STATE_BYTES = 1024 * 1024
 BUILTIN_APPLE = {'apple-mtp-multi-touch', 'apple-spi-trackpad', 'apple-spi-touchpad',
                  'bcm5974', 'apple-inc.-apple-internal-keyboard-/-trackpad-1'}
@@ -387,7 +420,35 @@ def group_devices(mice):
     return groups
 
 
-def lua_for(groups):
+def uses_macos_scroll(group, name):
+    """Scroll points need libinput's custom profile, so only those interfaces get them."""
+    settings = group['settings']
+    return (imported_scroll_active(settings) and name in settings['imported_scroll']['devices']
+            and (not imported_active(settings) or name in settings['imported_curve']['devices']))
+
+
+def chromium_blockers(groups):
+    """Keys of the enabled trackpads that are not entirely on macOS scrolling."""
+    return [key for key, group in groups.items() if group['settings'].get('enabled', True)
+            and not all(group.get('configured', True) and uses_macos_scroll(group, name) for name in group['names'])]
+
+
+def chromium_factor(groups):
+    """Chromium windows' scroll factor while macOS scrolling tracks the finger, else None.
+
+    A window rule replaces every trackpad's own factor, so each enabled trackpad
+    must use macOS scrolling, and the slowest one sets the rule."""
+    enabled = [group for group in groups.values() if group['settings'].get('enabled', True)]
+    if not enabled or chromium_blockers(groups):
+        return None
+    factor = min(group['settings']['scroll_factor'] for group in enabled)
+    # Hyprland rejects a rule below 0.01. Down to a factor of 0.01 that floor is still
+    # closer than Chromium's own 12; below it the trackpad's own factor is.
+    return None if factor < 0.01 else max(0.01, round(factor / 12, 8))
+
+
+def lua_for(groups, session=None):
+    """Lua for these groups; session is every saved group when updating a running compositor."""
     # hyprctl interprets an argument starting with '--' as a CLI flag.
     lines = ['do -- Managed by davefano.trackpad-plus. Change settings in Trackpad Plus.']
     for group in groups.values():
@@ -399,9 +460,7 @@ def lua_for(groups):
             settings = group['settings']
             custom_curve = settings.get('accel_profile') == 'custom' and (
                 not imported_active(settings) or name in settings['imported_curve']['devices'])
-            # Scroll points need libinput's custom profile, so only those interfaces get them.
-            macos_scroll = custom_curve and imported_scroll_active(settings) \
-                and name in settings['imported_scroll']['devices']
+            macos_scroll = uses_macos_scroll(group, name)
             for key, value in sorted(group['settings'].items()):
                 validate_setting(key, value)
                 if key in METADATA:
@@ -428,6 +487,11 @@ def lua_for(groups):
                     points = IDENTITY_SCROLL
                 fields.append('scroll_points = ' + json.dumps(points))
             lines.append('hl.device({ name = ' + json.dumps(name) + ', ' + ', '.join(fields) + ' })')
+    factor = chromium_factor(groups if session is None else session)
+    if factor is not None:
+        lines += [CHROMIUM_LUA, f'trackpad_plus_chromium({factor})']
+    elif session is not None:
+        lines.append('if trackpad_plus_chromium then trackpad_plus_chromium() end')
     return '\n'.join(lines + ['end']) + '\n'
 
 
@@ -896,7 +960,7 @@ def restore_previous(state, key, persist=True):
             failures.append(str(exc))
     try:
         if state['devices'][key].get('configured', True):
-            hypr('eval', lua_for({key: state['devices'][key]}))
+            hypr('eval', lua_for({key: state['devices'][key]}, state['devices']))
         elif not failures:
             # No previous plugin rule exists. Only a config reload can remove
             # the first runtime override and restore the user's original rules.
@@ -938,7 +1002,7 @@ def reconcile_generated(state, previous=None):
         groups = {key: group for key, group in groups.items()
                   if key not in previous['devices']
                   or lua_for({key: group}) != lua_for({key: previous['devices'][key]})}
-    hypr('eval', lua_for(groups))
+    hypr('eval', lua_for(groups, state['devices']))
     atomic_write(GENERATED, expected)
 
 
@@ -1011,6 +1075,9 @@ def snapshot(state, live, monitor=None):
         if imported_scroll_active(settings):
             group['imported_scroll_missing_interfaces'] = [
                 name for name in group['names'] if name not in settings['imported_scroll']['devices']]
+            # The other trackpads that keep Chromium windows at their own scaling.
+            group['chromium_scroll_blockers'] = [state['devices'][other]['label']
+                                                 for other in chromium_blockers(state['devices']) if other != key]
             if monitor:
                 try:
                     current = pointer_profiles.panel_px_per_mm(monitor)
@@ -1187,7 +1254,7 @@ def change(state, key, option, value):
     saving = False
     try:
         # Only the selected trackpad receives a live update.
-        hypr('eval', lua_for({key: updated['devices'][key]}))
+        hypr('eval', lua_for({key: updated['devices'][key]}, updated['devices']))
         saving = True
         save(updated)
         clear_pending()

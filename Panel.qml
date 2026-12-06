@@ -42,6 +42,7 @@ Panel {
   property var pointerMissingInterfaces: []
   property bool scrollDrift: false
   property var scrollMissingInterfaces: []
+  property var scrollChromiumBlockers: []
   // macOS profiles found for the selected trackpad, read when the editor opens.
   property var pointerProfiles: ({ loading: false, error: "", directory: "", profiles: [] })
   property int profilesRequest: 0
@@ -154,6 +155,7 @@ Panel {
     scrollFeel = Curve.fromScrollSettings(v)
     scrollDrift = !!row.imported_scroll_drift
     scrollMissingInterfaces = row.imported_scroll_missing_interfaces || []
+    scrollChromiumBlockers = row.chromium_scroll_blockers || []
     var previousScroll = Curve.copy(previousScrollFeels)
     if (row.previous_scroll_feel) previousScroll[selectedDevice] = row.previous_scroll_feel
     else delete previousScroll[selectedDevice]
@@ -1501,9 +1503,11 @@ Panel {
                 width: parent.parent.width - Style.space(20)
                 elide: Text.ElideRight
                 text: root.scrollFeel.profile === "imported"
-                  ? Curve.label(root.scrollFeel)
-                    + (root.scrollMissingInterfaces.length ? " · Incomplete import, re-apply"
-                      : root.scrollDrift ? " · Display scale changed, re-apply" : " · Scroll Speed 1.00 tracks your finger")
+                  ? (root.scrollMissingInterfaces.length ? Curve.label(root.scrollFeel) + " · Incomplete import, re-apply"
+                    : root.scrollDrift ? Curve.label(root.scrollFeel) + " · Display scale changed, re-apply"
+                    : root.scrollChromiumBlockers.length
+                      ? "Chromium apps wait for " + root.scrollChromiumBlockers.join(", ") + " to use macOS scrolling"
+                      : Curve.label(root.scrollFeel) + " · Scroll Speed 1.00 tracks your finger")
                   : ({ mac: "Mac-inspired", custom: "Custom" })[root.scrollFeel.profile] + " · Slow vs flick response"
                 color: Qt.darker(root.bar.foreground, 1.4)
                 font.family: root.bar.fontFamily

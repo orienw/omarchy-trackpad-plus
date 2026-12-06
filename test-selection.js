@@ -673,16 +673,20 @@ console.log('Pointer state reconciliation race and progressive-scroll imported-d
     imported_scroll: { name: 'MacBook Pro (M1 Pro)', file: 'MacBookPro18-3.json', sha256: 'a'.repeat(64),
       scroll_speed: 0.3125, px_per_mm: 4.4, devices: { apple: { units_per_mm: 31, step: 0.3, points: [0, 1] } } } });
   ctx.devices[0].imported_scroll_missing_interfaces = ['apple-2'];
+  ctx.devices[0].chromium_scroll_blockers = ['Dell'];
   ctx.loadSelection();
   assert.equal(ctx.scrollFeel.profile, 'imported');
   assert.equal(ctx.scrollFeel.imported.scroll_speed, 0.3125);
   assert.equal(ctx.scrollMissingInterfaces[0], 'apple-2');
+  assert.equal(ctx.scrollChromiumBlockers[0], 'Dell');
   ctx.selectDevice('dell');
   assert.equal(ctx.scrollFeel.profile, 'mac', 'macOS scrolling belongs to the selected device');
   assert.equal(ctx.scrollMissingInterfaces.length, 0);
+  assert.equal(ctx.scrollChromiumBlockers.length, 0, 'the Chromium notice belongs to the selected device');
   const scrollSummary = qml.match(/objectName: "scrollFeelSummary"[\s\S]*?font\.pixelSize: Style\.font\.caption/)[0];
   assert.match(scrollSummary, /textFormat: Text\.PlainText/, 'scroll subtitle must keep imported markup literal');
   assert.match(scrollSummary, /elide: Text\.ElideRight/);
+  assert.match(scrollSummary, /"Chromium apps wait for " \+ root\.scrollChromiumBlockers\.join\(", "\) \+ " to use macOS scrolling"/);
 }
 console.log('macOS scroll selection state passed.');
 
